@@ -1,0 +1,2365 @@
+Теперь сделаем главную страницу максимально независимой от остальных разделов сайта. От предыдущей архитектуры с общим обработчиком `index.php`, подключением шапки, футера и функций всех страниц откажемся.
+
+**Главная страница будет обычным статическим файлом `i.html`.** При её открытии не потребуется выполнение PHP, подключение MySQL, Redis или создание сессии. Серверная часть будет запускаться только тогда, когда пользователь отправит поисковый запрос.
+
+Это особенно актуально для виртуального хостинга Beget с ограниченными ресурсами.
+
+# 1. Новая файловая структура
+
+```text
+project/
+│
+├── .env
+├── .env.example
+│
+├── config/
+│   ├── config.php
+│   ├── db.php
+│   ├── redis.php
+│   └── admin.php
+│
+├── functions/
+│   ├── function_index.php
+│   ├── function_auth.php
+│   ├── function_post.php
+│   ├── function_stat.php
+│   ├── function_demand.php
+│   └── function_info.php
+│
+├── database/
+│   └── tags.sql
+│
+└── public_html/
+    ├── i.html
+    ├── a.html
+    ├── p.html
+    ├── stat.html
+    ├── demand.html
+    ├── info.html
+    ├── search.php
+    └── .htaccess
+```
+
+Сейчас работаем только с главной страницей и её поисковой функцией.
+
+| Файл | Назначение |
+|---|---|
+| `i.html` | Весь интерфейс главной страницы, HTML, CSS, JS |
+| `search.php` | Минимальная публичная точка входа для поисковых запросов |
+| `function_index.php` | Закрытая серверная логика поиска |
+| `tags.sql` | Таблицы тегов MySQL |
+| `.htaccess` | Главная страница и адреса без расширений |
+
+Файлы `config/config.php`, `config/db.php` и `config/redis.php` остаются из предыдущей версии проекта.
+
+### При обычном открытии сайта
+
+```text
+Пользователь
+     │
+     ▼
+ site.com/
+     │
+     ▼
+  i.html
+     │
+     └── Готово
+```
+
+### При отправке поискового запроса
+
+```text
+i.html
+   │
+   │ POST /search
+   ▼
+search.php
+   │
+   ▼
+functions/function_index.php
+   │
+   ├── Redis, если подключён
+   │
+   └── MySQL
+          │
+          ▼
+       JSON-ответ
+          │
+          ▼
+  Выдача внутри i.html
+```
+
+Пользователь не увидит PHP-код, SQL-запросы, настройки подключения и внутренние функции сервера.
+
+При этом HTML, CSS и JavaScript всегда доступны посетителю через инструменты браузера. Поэтому в них не будет ничего секретного, а все полученные от браузера данные сервер проверяет самостоятельно.
+
+---
+
+# 2. Новый принцип поиска
+
+Отказываемся от сложного анализа смысла текста, числовых условий и определения контекста.
+
+Теперь основа поиска — **теги**.
+
+Пользователь вводит:
+
+```text
+бесплатный хостинг wordpress ssd
+```
+
+После каждого пробела получается:
+
+```text
+┌──────────────────────────────────────────────────┐ ┌─────┐
+│ бесплатный ×  хостинг ×  wordpress ×  ssd ×   │ │  →  │
+└──────────────────────────────────────────────────┘ └─────┘
+```
+
+Ресурсы в базе данных:
+
+| Ресурс | Совпавшие теги | Совпадение |
+|---|---|---:|
+| OpenHost | бесплатный, хостинг, wordpress, ssd | 4/4 |
+| NordHost | хостинг, wordpress, ssd | 3/4 |
+| TinyWeb | бесплатный, хостинг | 2/4 |
+| FastCloud | ssd | 1/4 |
+| QuietVPN | — | Не отображается |
+
+Никакого разделения на точные и похожие предложения.
+
+Просто единый список.
+
+### Правила поиска
+
+- Хотя бы один совпавший тег — ресурс участвует в выдаче.
+- Чем больше совпавших тегов, тем выше ресурс.
+- Повторение одного тега не увеличивает его вес.
+- Регистр букв не учитывается.
+- `ё` и `е` считаются одинаковыми.
+- Порядок введённых тегов не влияет на результат.
+- Название и описание не участвуют в поиске.
+- Неактивные и просроченные ресурсы исключаются.
+- Первоначально выводится до 20 ресурсов.
+- Следующие результаты загружаются кнопкой «Показать ещё».
+
+Последнее необходимо для экономии трафика: не стоит сразу отправлять телефону пользователя несколько тысяч результатов.
+
+---
+
+# 3. Внешний вид главной страницы
+
+Сохраню цветовую палитру именно из последнего предоставленного вами примера — кремовый светлый фон, приглушённая зелёная тёмная тема и зелёные ссылки.
+
+Для сформированных тегов добавим мягкий цветной фон.
+
+```text
+                                               ☾ Ночь
+
+
+
+
+                 Найдётся то, что вам нужно!
+
+
+       ┌───────────────────────────────┐ ┌─────┐
+       │ Что вы ищете?                 │ │  →  │
+       └───────────────────────────────┘ └─────┘
+
+
+             Разместить ресурс    Зарабатывать
+
+
+
+
+
+
+
+                  Статистика    Информация
+```
+
+### Во время ввода
+
+```text
+       ┌───────────────────────────────────────┐ ┌─────┐
+       │ хостинг ×  бесплатный ×  wordpre|    │ │  →  │
+       └───────────────────────────────────────┘ └─────┘
+```
+
+Если теги не помещаются в одну строку, поле автоматически увеличивается по высоте.
+
+```text
+       ┌───────────────────────────────────────┐ ┌─────┐
+       │ хостинг ×  бесплатный ×  wordpress × │ │  →  │
+       │ ssd ×  php ×  mysql ×  |             │ └─────┘
+       └───────────────────────────────────────┘
+```
+
+### После поиска
+
+```text
+                                               ☾ Ночь
+
+       ┌───────────────────────────────────────┐ ┌─────┐
+       │ хостинг ×  бесплатный ×  wordpress × │ │  →  │
+       └───────────────────────────────────────┘ └─────┘
+
+       OpenHost
+       Бесплатный хостинг для сайтов на WordPress.
+       https://openhost.example
+
+       хостинг  бесплатный  wordpress  php  ssd  Ещё
+       ───────────────────────────────────────────────
+
+       NordHost
+       Хостинг сайтов с поддержкой PHP и MySQL.
+       https://nordhost.example
+
+       хостинг  wordpress  mysql  php  ssd
+       ───────────────────────────────────────────────
+```
+
+Заголовок, описание и адрес сайта будут одной кликабельной областью.
+
+Совпавшие теги будут отображаться первыми и выделяться цветом.
+
+---
+
+# 4. Главная страница — `public_html/i.html`
+
+Это полностью самостоятельный файл главной страницы.
+
+В нём нет PHP, внешних библиотек, сторонних шрифтов, изображений и тестового каталога ресурсов.
+
+```html
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Поиск ресурсов по ключевым словам.">
+<link rel="icon" href="data:,">
+<title>Найдётся то, что вам нужно!</title>
+
+<script>
+/* Определение и сохранение темы до первого отображения */
+function setTheme(theme){
+    document.documentElement.dataset.theme=theme;
+    document.cookie=`theme=${theme};Path=/;Max-Age=31536000;SameSite=Lax`+
+        (location.protocol==='https:'?';Secure':'');
+}
+
+const savedTheme=document.cookie.match(
+    /(?:^|;\s*)theme=(dark|light)(?:;|$)/
+)?.[1];
+
+if(savedTheme){
+    document.documentElement.dataset.theme=savedTheme;
+}else{
+    setTheme(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+}
+</script>
+
+<style>
+:root{
+    color-scheme:light;
+    --bg:#f6f3eb;
+    --box:#faf8f2;
+    --text:#30362f;
+    --muted:#69736a;
+    --line:#cbd1c5;
+    --accent:#246747;
+    --tag:#e4ede1;
+    --hover:#d8e7d7
+}
+[data-theme=dark]{
+    color-scheme:dark;
+    --bg:#101311;
+    --box:#151a17;
+    --text:#e0e5dc;
+    --muted:#98a69a;
+    --line:#354039;
+    --accent:#8bc9a8;
+    --tag:#203328;
+    --hover:#294335
+}
+*{box-sizing:border-box}
+body{
+    margin:0;
+    min-height:100vh;
+    min-height:100svh;
+    display:grid;
+    grid-template-rows:auto 1fr auto;
+    background:var(--bg);
+    color:var(--text);
+    font:15px/1.5 system-ui,sans-serif
+}
+button,input{
+    padding:0;
+    border:0;
+    background:none;
+    font:inherit;
+    color:inherit
+}
+button,a{
+    cursor:pointer;
+    color:var(--accent);
+    text-decoration:none;
+    -webkit-tap-highlight-color:transparent
+}
+a:hover{text-decoration:underline}
+button:focus-visible,a:focus-visible{
+    outline:2px solid var(--accent);
+    outline-offset:4px
+}
+svg{
+    width:20px;
+    height:20px;
+    fill:none;
+    stroke:currentColor;
+    stroke-width:1.7;
+    stroke-linecap:round;
+    stroke-linejoin:round
+}
+[hidden],[data-theme=dark] .night,
+[data-theme=light] .day{display:none!important}
+header{
+    display:flex;
+    justify-content:flex-end;
+    padding:22px 30px
+}
+#theme{
+    display:flex;
+    align-items:center;
+    gap:7px;
+    font-size:14px
+}
+#theme svg{width:18px;height:18px}
+main{
+    width:min(640px,calc(100% - 36px));
+    min-width:0;
+    margin:0 auto;
+    align-self:center;
+    padding:20px 0 7vh
+}
+h1{
+    margin:0 0 34px;
+    text-align:center;
+    font-size:clamp(20px,4vw,26px);
+    font-weight:500;
+    letter-spacing:-.65px
+}
+form{display:flex;align-items:flex-start;gap:9px}
+#field,.go{
+    background:var(--box);
+    border:1px solid var(--line);
+    border-radius:14px
+}
+#field{
+    flex:1;
+    min-width:0;
+    min-height:60px;
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:6px;
+    padding:10px 14px;
+    cursor:text
+}
+#field:focus-within,.go:hover{border-color:var(--accent)}
+#query{
+    flex:1 1 90px;
+    min-width:50px;
+    max-width:100%;
+    height:32px;
+    outline:0;
+    font-size:17px
+}
+#query::placeholder{color:var(--muted)}
+.go{
+    flex:0 0 60px;
+    height:60px;
+    display:grid;
+    place-items:center
+}
+.go:hover,.chip:hover{background:var(--hover)}
+.go svg{width:25px;height:25px}
+.chip,.tag{
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    max-width:100%;
+    border-radius:8px;
+    padding:5px 10px;
+    color:var(--accent);
+    background:var(--tag);
+    font-size:14px;
+    overflow-wrap:anywhere
+}
+.chip span{min-width:0}
+.chip svg{width:14px;height:14px;flex:none}
+nav,footer{
+    display:flex;
+    justify-content:center;
+    flex-wrap:wrap;
+    gap:12px 30px;
+    font-size:14px
+}
+nav{margin-top:27px}
+footer{padding:24px 16px;font-size:13px}
+footer a,#status{color:var(--muted)}
+footer a:hover{color:var(--accent)}
+#status{
+    margin:18px 0 0;
+    font-size:14px;
+    text-align:center
+}
+#status:empty{display:none}
+.searching main{
+    align-self:start;
+    padding:0 0 28px
+}
+.searching h1{display:none}
+.searching nav{margin:16px 0 10px;font-size:13px}
+article{
+    padding:20px 0;
+    border-bottom:1px solid var(--line);
+    overflow-wrap:anywhere
+}
+article>a{display:block;color:var(--text)}
+article>a:hover{text-decoration:none}
+article>a:hover strong{text-decoration:underline}
+article strong{
+    display:block;
+    color:var(--accent);
+    font-size:18px;
+    font-weight:550
+}
+article p{margin:4px 0}
+article small{color:var(--muted);font-size:13px}
+.tags{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:6px;
+    margin-top:11px
+}
+.tag{
+    padding:3px 8px;
+    font-size:12px;
+    color:var(--muted);
+    background:var(--box);
+    border:1px solid var(--line)
+}
+.tag.match{
+    background:var(--tag);
+    color:var(--accent);
+    border-color:transparent
+}
+.tags button{font-size:13px;padding:4px}
+#more{display:block;margin:24px auto 0}
+button:disabled{cursor:default;opacity:.6}
+@media(max-width:520px){
+    header{padding:17px 20px}
+    h1{margin-bottom:27px}
+    #field{min-height:54px;padding:8px 11px}
+    #query{font-size:16px}
+    .go{height:54px;flex-basis:54px}
+    nav,footer{gap:12px 20px}
+    nav,.chip{font-size:13px}
+}
+@media(max-height:450px){
+    main{padding:12px 0}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <button id="theme" type="button">
+
+        <svg class="night" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.8 13A9 9 0 0 1 11 3.2
+                     9 9 0 1 0 20.8 13Z"/>
+        </svg>
+
+        <svg class="day" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2
+                     M5 5l1.4 1.4M17.6 17.6L19 19
+                     M19 5l-1.4 1.4M6.4 17.6L5 19"/>
+        </svg>
+
+        <span class="night">Ночь</span>
+        <span class="day">День</span>
+
+    </button>
+</header>
+
+<main>
+
+    <h1>Найдётся то, что вам нужно!</h1>
+
+    <form id="search" role="search" method="post" action="/search">
+
+        <div id="field">
+
+            <input
+                id="query"
+                type="text"
+                placeholder="Что вы ищете?"
+                aria-label="Ключевые слова"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="search"
+                maxlength="1000"
+            >
+
+        </div>
+
+        <button class="go" type="submit" aria-label="Найти">
+
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7"/>
+            </svg>
+
+        </button>
+
+    </form>
+
+    <nav>
+        <a href="/p.html">Разместить ресурс</a>
+        <a href="/a.html">Зарабатывать</a>
+    </nav>
+
+    <div id="status" role="status"></div>
+
+    <section id="results" aria-label="Результаты поиска"></section>
+
+    <button id="more" type="button" hidden>
+        Показать ещё
+    </button>
+
+</main>
+
+<footer>
+    <a href="/stat.html">Статистика</a>
+    <a href="/info.html">Информация</a>
+</footer>
+
+<script>
+'use strict';
+
+/* Получение элемента */
+const $=id=>document.getElementById(id);
+
+const field=$('field'),
+      input=$('query'),
+      results=$('results'),
+      statusBox=$('status'),
+      more=$('more'),
+      tags=new Set();
+
+const MAX_TAGS=20,MAX_LENGTH=40;
+
+let controller=null,cursor=null,version=0;
+
+/* Переключение темы */
+$('theme').onclick=()=>setTheme(
+    document.documentElement.dataset.theme==='dark'?'light':'dark'
+);
+
+/* Создание элемента без вставки пользовательского HTML */
+function node(name,text='',className=''){
+    const el=document.createElement(name);
+    if(text)el.textContent=text;
+    if(className)el.className=className;
+    return el;
+}
+
+/* Нормализация тега */
+function normalize(text){
+    return text.toLowerCase().replace(/ё/g,'е').trim();
+}
+
+/* Отмена предыдущего запроса при изменении тегов */
+function invalidate(){
+    version++;
+    controller?.abort();
+    controller=null;
+    cursor=null;
+    more.hidden=true;
+    more.disabled=false;
+    results.replaceChildren();
+    statusBox.textContent='';
+    if(!tags.size&&!input.value.trim()){
+        document.body.classList.remove('searching');
+    }
+}
+
+/* Обновление подсказки */
+function placeholder(){
+    input.placeholder=tags.size?'':'Что вы ищете?';
+}
+
+/* Удаление тега */
+function removeTag(tag,chip){
+    tags.delete(tag);
+    chip.remove();
+    invalidate();
+    placeholder();
+    input.focus();
+}
+
+/* Добавление цветного тега */
+function addTag(value){
+    const tag=normalize(value);
+
+    if(!tag||tags.has(tag))return true;
+
+    if(tags.size>=MAX_TAGS){
+        statusBox.textContent=`Не более ${MAX_TAGS} тегов.`;
+        return false;
+    }
+
+    if([...tag].length>MAX_LENGTH){
+        statusBox.textContent=`Тег — до ${MAX_LENGTH} символов.`;
+        return false;
+    }
+
+    if(!/^[\p{L}\p{N}][\p{L}\p{N}.+#_-]*$/u.test(tag)){
+        statusBox.textContent='Проверьте написание тега.';
+        return false;
+    }
+
+    tags.add(tag);
+
+    const chip=node('button','','chip');
+
+    chip.type='button';
+    chip.setAttribute('aria-label','Удалить тег '+tag);
+
+    chip.append(node('span',tag));
+
+    const cross=document.createElementNS(
+        'http://www.w3.org/2000/svg','svg'
+    );
+
+    cross.setAttribute('viewBox','0 0 16 16');
+    cross.setAttribute('aria-hidden','true');
+
+    const path=document.createElementNS(
+        'http://www.w3.org/2000/svg','path'
+    );
+
+    path.setAttribute('d','M4 4l8 8M12 4l-8 8');
+
+    cross.append(path);
+    chip.append(cross);
+
+    chip.onclick=()=>removeTag(tag,chip);
+
+    field.insertBefore(chip,input);
+    placeholder();
+
+    return true;
+}
+
+/* Разбор слов, включая вставленный текст и мобильную клавиатуру */
+function tokenize(all=false){
+    const parts=input.value.split(/[\s,;]+/u);
+    const tail=all?'':parts.pop();
+
+    for(let i=0;i<parts.length;i++){
+        if(!addTag(parts[i])){
+            input.value=[...parts.slice(i),tail].join(' ').trim();
+            return false;
+        }
+    }
+
+    input.value=tail;
+    return true;
+}
+
+/* Очистка поисковой строки */
+function reset(){
+    tags.clear();
+    field.querySelectorAll('.chip').forEach(el=>el.remove());
+    input.value='';
+    invalidate();
+    placeholder();
+    input.focus();
+}
+
+/* Фокус при нажатии на свободную область поля */
+field.onclick=e=>{
+    if(e.target===field)input.focus();
+};
+
+/* Ввод слов */
+input.oninput=e=>{
+    if(e.isComposing)return;
+    invalidate();
+    tokenize();
+};
+
+/* Завершение составного ввода */
+input.addEventListener('compositionend',()=>{
+    invalidate();
+    tokenize();
+});
+
+/* Управление клавиатурой */
+input.onkeydown=e=>{
+
+    if(e.isComposing)return;
+
+    if(e.key==='Backspace'&&!input.value&&tags.size){
+
+        e.preventDefault();
+
+        const last=field.querySelector('.chip:last-of-type');
+
+        if(last)last.click();
+    }
+
+    if(e.key==='Escape'){
+        e.preventDefault();
+        reset();
+    }
+};
+
+/* Проверка адреса перед выводом */
+function safeURL(value){
+    try{
+        const url=new URL(value);
+
+        return ['http:','https:'].includes(url.protocol)
+            &&!url.username&&!url.password
+            ?url.href:null;
+
+    }catch{
+        return null;
+    }
+}
+
+/* Формирование списка тегов ресурса */
+function renderTags(list){
+    const box=node('div','','tags');
+
+    const sorted=[...new Set(list)]
+        .sort((a,b)=>Number(tags.has(b))-Number(tags.has(a)));
+
+    const extra=[];
+
+    sorted.forEach((tag,index)=>{
+
+        const item=node(
+            'span',tag,tags.has(tag)?'tag match':'tag'
+        );
+
+        if(index>=10){
+            item.hidden=true;
+            extra.push(item);
+        }
+
+        box.append(item);
+    });
+
+    if(extra.length){
+
+        const button=node('button','Ещё');
+
+        button.type='button';
+        button.setAttribute('aria-expanded','false');
+
+        button.onclick=()=>{
+
+            const open=button.getAttribute('aria-expanded')==='true';
+
+            extra.forEach(item=>item.hidden=open);
+
+            button.textContent=open?'Ещё':'Скрыть';
+
+            button.setAttribute('aria-expanded',String(!open));
+        };
+
+        box.append(button);
+    }
+
+    return box;
+}
+
+/* Формирование результата */
+function renderResource(item){
+    const url=safeURL(item.url);
+
+    if(!url||!Array.isArray(item.tags))return null;
+
+    const article=node('article');
+    const link=node('a');
+
+    link.href=url;
+    link.target='_blank';
+    link.rel='noopener noreferrer sponsored';
+
+    link.append(
+        node('strong',item.title),
+        node('p',item.description),
+        node('small',url)
+    );
+
+    article.append(link,renderTags(item.tags));
+
+    return article;
+}
+
+/* Отправка поискового запроса */
+async function search(append=false){
+
+    if(!append&&!tokenize(true))return;
+
+    if(!tags.size){
+        input.focus();
+        return;
+    }
+
+    if(append&&!cursor)return;
+
+    controller?.abort();
+
+    const request=new AbortController();
+    const current=++version;
+
+    controller=request;
+
+    if(!append){
+        results.replaceChildren();
+        cursor=null;
+        input.blur();
+        window.scrollTo(0,0);
+    }
+
+    document.body.classList.add('searching');
+
+    more.disabled=true;
+    more.hidden=true;
+    statusBox.textContent='Поиск…';
+
+    const timeout=setTimeout(()=>request.abort(),10000);
+
+    try{
+
+        const response=await fetch('/search',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({
+                tags:[...tags],
+                cursor:append?cursor:null
+            }),
+            signal:request.signal,
+            credentials:'same-origin'
+        });
+
+        if(!response.ok){
+            throw new Error(
+                response.status===429
+                    ?'Повторите запрос немного позже.'
+                    :'Поиск временно недоступен.'
+            );
+        }
+
+        const data=await response.json();
+
+        if(current!==version)return;
+
+        if(!Array.isArray(data.items)){
+            throw new Error('Некорректный ответ сервера.');
+        }
+
+        const fragment=document.createDocumentFragment();
+
+        for(const item of data.items){
+            const article=renderResource(item);
+            if(article)fragment.append(article);
+        }
+
+        results.append(fragment);
+
+        cursor=data.next||null;
+
+        statusBox.textContent=results.childElementCount
+            ?'':'Ничего не найдено.';
+
+        more.hidden=!cursor;
+
+    }catch(error){
+
+        if(current!==version)return;
+
+        statusBox.textContent=error.name==='AbortError'
+            ?'Сервер не отвечает. Повторите поиск.'
+            :error instanceof TypeError
+                ?'Не удалось подключиться к серверу.'
+                :error.message;
+
+        more.hidden=!cursor;
+
+    }finally{
+
+        clearTimeout(timeout);
+
+        if(current===version){
+            controller=null;
+            more.disabled=false;
+        }
+    }
+}
+
+/* Поиск по Enter или стрелке */
+$('search').onsubmit=e=>{
+    e.preventDefault();
+    search();
+};
+
+/* Следующая страница результатов */
+more.onclick=()=>search(true);
+</script>
+
+</body>
+</html>
+```
+
+---
+
+# 5. Что предусмотрено в поле ввода
+
+| Действие | Результат |
+|---|---|
+| Пробел | Слово превращается в тег |
+| Несколько пробелов | Пустые теги не создаются |
+| Запятая | Создаёт тег |
+| Точка с запятой | Создаёт тег |
+| Enter | Отправляет поисковый запрос |
+| Нажатие стрелки | Отправляет поисковый запрос |
+| Крестик | Удаляет конкретный тег |
+| Backspace при пустом поле | Удаляет последний тег |
+| Escape | Полностью очищает поиск |
+| Вставка нескольких слов | Создаёт несколько тегов |
+| Повторный тег | Игнорируется |
+| Изменение запроса при загрузке | Предыдущий запрос отменяется |
+| Более 20 тегов | Ограничение ввода |
+| Тег длиннее 40 символов | Предупреждение |
+| Отсутствие связи | Краткое сообщение об ошибке |
+
+Например, пользователь копирует:
+
+```text
+Бесплатный хостинг, WordPress, PHP, SSD
+```
+
+После вставки и отправки получаем:
+
+```text
+бесплатный ×
+хостинг ×
+wordpress ×
+php ×
+ssd ×
+```
+
+Поддерживаются также технические теги:
+
+```text
+c++
+c#
+node.js
+asp.net
+wi-fi
+php8
+3d
+```
+
+Для поиска по тегам этого достаточно. Словари синонимов на текущем этапе не требуются.
+
+---
+
+# 6. Правильное хранение тегов в MySQL
+
+Не рекомендую хранить теги исключительно строкой через запятую:
+
+```text
+хостинг, бесплатный, wordpress, php, mysql
+```
+
+И затем искать:
+
+```sql
+WHERE keywords LIKE '%хостинг%'
+```
+
+При увеличении количества ресурсов такой поиск становится дорогим.
+
+Кроме этого, возникают проблемы с частичными совпадениями.
+
+Например:
+
+```text
+vpn
+```
+
+может совпасть с:
+
+```text
+supervpn
+myvpn
+vpnservice
+```
+
+Хотя это разные теги.
+
+Лучше создать отдельную таблицу уникальных тегов и таблицу их связей с ресурсами.
+
+```text
+resources
+┌────┬──────────────┐
+│ id │ title        │
+├────┼──────────────┤
+│ 1  │ OpenHost     │
+│ 2  │ NordHost     │
+│ 3  │ QuietVPN     │
+└────┴──────────────┘
+
+tags
+┌────┬──────────────┐
+│ id │ name         │
+├────┼──────────────┤
+│ 1  │ хостинг      │
+│ 2  │ бесплатный   │
+│ 3  │ wordpress    │
+│ 4  │ vpn          │
+│ 5  │ php          │
+└────┴──────────────┘
+
+resource_tags
+┌─────────────┬────────┐
+│ resource_id │ tag_id │
+├─────────────┼────────┤
+│ 1           │ 1      │
+│ 1           │ 2      │
+│ 1           │ 3      │
+│ 2           │ 1      │
+│ 2           │ 3      │
+│ 2           │ 5      │
+│ 3           │ 4      │
+└─────────────┴────────┘
+```
+
+Один тег может использоваться миллионами ресурсов, но его текст хранится в справочнике только один раз.
+
+---
+
+# 7. Таблицы MySQL — `database/tags.sql`
+
+Эти таблицы дополняют существующую таблицу `resources` из предыдущей версии проекта.
+
+```sql
+CREATE TABLE IF NOT EXISTS tags (
+
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+    name VARCHAR(40)
+        CHARACTER SET utf8mb4
+        COLLATE utf8mb4_bin
+        NOT NULL,
+
+    UNIQUE KEY uq_name (name)
+
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+CREATE TABLE IF NOT EXISTS resource_tags (
+
+    resource_id BIGINT UNSIGNED NOT NULL,
+
+    tag_id BIGINT UNSIGNED NOT NULL,
+
+    PRIMARY KEY (resource_id,tag_id),
+
+    KEY idx_tag_resource (tag_id,resource_id),
+
+    CONSTRAINT fk_rt_resource
+
+        FOREIGN KEY (resource_id)
+        REFERENCES resources(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_rt_tag
+
+        FOREIGN KEY (tag_id)
+        REFERENCES tags(id)
+        ON DELETE CASCADE
+
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
+### Почему используется два индекса
+
+Первый:
+
+```sql
+PRIMARY KEY (resource_id,tag_id)
+```
+
+Позволяет быстро получить все теги конкретного ресурса.
+
+Второй:
+
+```sql
+KEY idx_tag_resource (tag_id,resource_id)
+```
+
+Позволяет быстро получить ресурсы для конкретного тега.
+
+Также база данных не разрешит повторно добавить один и тот же тег одному ресурсу.
+
+---
+
+# 8. Основной SQL-запрос поиска
+
+Вся логика ранжирования по совпадениям фактически заключается в следующем запросе:
+
+```sql
+SELECT
+    rt.resource_id,
+    COUNT(*) AS matches
+
+FROM tags t
+
+JOIN resource_tags rt
+    ON rt.tag_id=t.id
+
+JOIN resources r
+    ON r.id=rt.resource_id
+
+WHERE t.name IN (
+    'бесплатный',
+    'хостинг',
+    'wordpress'
+)
+
+AND r.status='active'
+
+AND r.expires_at>UTC_TIMESTAMP()
+
+GROUP BY rt.resource_id
+
+ORDER BY matches DESC,rt.resource_id DESC
+
+LIMIT 20;
+```
+
+Результат:
+
+```text
+resource_id    matches
+
+152            3
+841            3
+219            2
+174            2
+32             1
+```
+
+Никакой обработки всех ресурсов в PHP.
+
+MySQL самостоятельно использует индексы, группирует совпадения и сортирует результат.
+
+Если у двух ресурсов одинаковое количество совпадений, пока выше будет более новый ресурс по ID.
+
+Позднее вторым критерием можно добавить рейтинг пользователей, не нарушая основной принцип поиска.
+
+---
+
+# 9. Публичный обработчик `public_html/search.php`
+
+Этот файл необходим потому, что статический HTML не может самостоятельно обращаться к закрытому PHP-файлу.
+
+Он не содержит поисковой логики или паролей.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+define('ROOT', dirname(__DIR__));
+
+ini_set('display_errors', '0');
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Allow: POST');
+    http_response_code(405);
+    echo '{"error":"method"}';
+    exit;
+}
+
+try {
+
+    require ROOT . '/config/config.php';
+    require ROOT . '/config/db.php';
+    require ROOT . '/config/redis.php';
+    require ROOT . '/functions/function_index.php';
+
+    handleSearch();
+
+} catch (Throwable $e) {
+
+    error_log('Search error: ' . $e->getMessage());
+
+    http_response_code(500);
+
+    echo '{"error":"server"}';
+}
+```
+
+Размер точки входа минимальный.
+
+Она выполняется исключительно после отправки запроса пользователя.
+
+---
+
+# 10. Закрытая логика `functions/function_index.php`
+
+Поисковая функция использует существующие:
+
+```php
+db()
+sql()
+rows()
+redisConnection()
+```
+
+из предыдущих конфигурационных файлов.
+
+В ней предусмотрены:
+
+- проверка формата POST-запроса;
+- ограничение входных данных;
+- нормализация тегов;
+- исключение дубликатов;
+- параметризованные SQL-запросы;
+- получение ресурсов по уровню совпадения;
+- получение всех тегов одной дополнительной выборкой;
+- Redis-кеширование;
+- автоматический возврат к MySQL;
+- постраничная загрузка результатов;
+- место под статистику;
+- временное ограничение частоты запросов через Redis при его наличии.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+defined('ROOT') || exit;
+
+const SEARCH_LIMIT = 20;
+const SEARCH_TAGS = 20;
+const SEARCH_LENGTH = 40;
+const SEARCH_CACHE = 30;
+
+
+/* Отправка JSON-ответа */
+function searchResponse(array $data, int $code = 200): never
+{
+    $json = json_encode(
+        $data,
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES |
+        JSON_THROW_ON_ERROR
+    );
+
+    http_response_code($code);
+
+    echo $json;
+
+    exit;
+}
+
+
+/* Проверка и нормализация входных тегов */
+function normalizeTags(mixed $values): array
+{
+    if (
+        !is_array($values) ||
+        !array_is_list($values) ||
+        !$values ||
+        count($values) > SEARCH_TAGS
+    ) {
+        searchResponse(['error' => 'tags'], 422);
+    }
+
+    $tags = [];
+
+    foreach ($values as $value) {
+
+        if (!is_string($value)) {
+            searchResponse(['error' => 'tag'], 422);
+        }
+
+        $tag = str_replace(
+            'ё',
+            'е',
+            mb_strtolower(trim($value), 'UTF-8')
+        );
+
+        if (
+            mb_strlen($tag, 'UTF-8') > SEARCH_LENGTH ||
+            !preg_match(
+                '/\A[\p{L}\p{N}][\p{L}\p{N}.+#_-]*\z/u',
+                $tag
+            )
+        ) {
+            searchResponse(['error' => 'tag'], 422);
+        }
+
+        $tags[] = $tag;
+    }
+
+    $tags = array_values(array_unique($tags));
+
+    sort($tags, SORT_STRING);
+
+    return $tags;
+}
+
+
+/* Проверка позиции следующей страницы */
+function searchCursor(mixed $cursor): ?array
+{
+    if ($cursor === null) {
+        return null;
+    }
+
+    if (
+        !is_array($cursor) ||
+        !isset($cursor['matches'], $cursor['id']) ||
+        !is_int($cursor['matches']) ||
+        !is_int($cursor['id']) ||
+        $cursor['matches'] < 1 ||
+        $cursor['matches'] > SEARCH_TAGS ||
+        $cursor['id'] < 1
+    ) {
+        searchResponse(['error' => 'cursor'], 422);
+    }
+
+    return [
+        'matches' => $cursor['matches'],
+        'id' => $cursor['id']
+    ];
+}
+
+
+/* Ограничение запросов при наличии Redis */
+function searchRateLimit(?Redis $redis): void
+{
+    if (!$redis) {
+        return;
+    }
+
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+
+    $key = 'rate:search:' .
+        hash_hmac('sha256', $ip, APP_KEY) .
+        ':' . intdiv(time(), 60);
+
+    try {
+
+        $count = $redis->eval(
+            "local n=redis.call('INCR',KEYS[1])
+             if n==1 then
+                redis.call('EXPIRE',KEYS[1],70)
+             end
+             return n",
+            [$key],
+            1
+        );
+
+        if ($count > 60) {
+
+            header('Retry-After: 60');
+
+            searchResponse(['error' => 'limit'], 429);
+        }
+
+    } catch (Throwable $e) {
+
+        // Недоступность Redis не останавливает поиск.
+    }
+}
+
+
+/* Получение ресурсов с сортировкой по совпавшим тегам */
+function searchMySQL(array $tags, ?array $cursor): array
+{
+    $marks = implode(',', array_fill(0, count($tags), '?'));
+
+    $params = $tags;
+
+    $after = '';
+
+    if ($cursor !== null) {
+
+        $after = '
+            WHERE (
+                ranked.matches < ?
+                OR (
+                    ranked.matches = ?
+                    AND ranked.resource_id < ?
+                )
+            )';
+
+        $params[] = $cursor['matches'];
+        $params[] = $cursor['matches'];
+        $params[] = $cursor['id'];
+    }
+
+    // Дополнительная запись определяет наличие следующей страницы.
+    $limit = SEARCH_LIMIT + 1;
+
+    $items = rows(
+
+        "SELECT
+            r.id,
+            r.title,
+            r.description,
+            r.url,
+            UNIX_TIMESTAMP(r.expires_at) AS expires,
+            ranked.matches
+
+         FROM (
+
+            SELECT
+                rt.resource_id,
+                COUNT(*) AS matches
+
+            FROM tags t
+
+            JOIN resource_tags rt
+                ON rt.tag_id=t.id
+
+            JOIN resources active_resource
+                ON active_resource.id=rt.resource_id
+
+            WHERE t.name IN ($marks)
+
+                AND active_resource.status='active'
+
+                AND active_resource.expires_at>UTC_TIMESTAMP()
+
+            GROUP BY rt.resource_id
+
+         ) ranked
+
+         JOIN resources r
+            ON r.id=ranked.resource_id
+
+         $after
+
+         ORDER BY ranked.matches DESC,
+                  ranked.resource_id DESC
+
+         LIMIT $limit",
+
+        $params
+    );
+
+    if (!$items) {
+        return ['items' => [], 'next' => null];
+    }
+
+    $hasMore = count($items) > SEARCH_LIMIT;
+
+    if ($hasMore) {
+        array_pop($items);
+    }
+
+    $last = $items[array_key_last($items)];
+
+    $next = $hasMore ? [
+        'matches' => (int)$last['matches'],
+        'id' => (int)$last['id']
+    ] : null;
+
+    $ids = array_column($items, 'id');
+
+    $marks = implode(',', array_fill(0, count($ids), '?'));
+
+    // Один запрос для всех тегов страницы вместо запроса на каждый ресурс.
+    $relations = rows(
+
+        "SELECT
+            rt.resource_id,
+            t.name
+
+         FROM resource_tags rt
+
+         JOIN tags t
+            ON t.id=rt.tag_id
+
+         WHERE rt.resource_id IN ($marks)
+
+         ORDER BY rt.resource_id,t.name",
+
+        $ids
+    );
+
+    $resourceTags = [];
+
+    foreach ($relations as $relation) {
+
+        $resourceTags[$relation['resource_id']][] =
+            $relation['name'];
+    }
+
+    $result = [];
+
+    foreach ($items as $item) {
+
+        $url = $item['url'];
+
+        if (
+            !filter_var($url, FILTER_VALIDATE_URL) ||
+            !preg_match('~\Ahttps?://~i', $url)
+        ) {
+            continue;
+        }
+
+        $result[] = [
+
+            'title' => $item['title'],
+
+            'description' => $item['description'],
+
+            'url' => $url,
+
+            'tags' => $resourceTags[$item['id']] ?? [],
+
+            'expires' => (int)$item['expires']
+
+        ];
+    }
+
+    return [
+        'items' => $result,
+        'next' => $next
+    ];
+}
+
+
+/* Поиск через Redis с автоматическим резервом MySQL */
+function findResources(
+    array $tags,
+    ?array $cursor,
+    ?Redis $redis
+): array {
+
+    $key = 'tag-search:v1:' . hash_hmac(
+        'sha256',
+        json_encode([$tags, $cursor], JSON_THROW_ON_ERROR),
+        APP_KEY
+    );
+
+    if ($redis) {
+
+        try {
+
+            $cached = $redis->get($key);
+
+            if ($cached !== false) {
+
+                $result = json_decode(
+                    $cached,
+                    true,
+                    512,
+                    JSON_THROW_ON_ERROR
+                );
+
+                if (
+                    isset($result['items']) &&
+                    is_array($result['items'])
+                ) {
+                    return $result;
+                }
+            }
+
+        } catch (Throwable $e) {
+
+            // Ошибка кеша: продолжаем через MySQL.
+        }
+    }
+
+    $result = searchMySQL($tags, $cursor);
+
+    if ($redis) {
+
+        try {
+
+            $ttl = SEARCH_CACHE;
+
+            // Кеш не должен пережить окончание подписки.
+            foreach ($result['items'] as $item) {
+
+                $ttl = min(
+                    $ttl,
+                    $item['expires'] - time()
+                );
+            }
+
+            if ($ttl > 0) {
+
+                $redis->setex(
+                    $key,
+                    $ttl,
+                    json_encode(
+                        $result,
+                        JSON_UNESCAPED_UNICODE |
+                        JSON_THROW_ON_ERROR
+                    )
+                );
+            }
+
+        } catch (Throwable $e) {
+
+            // Поиск доступен даже без кеширования.
+        }
+    }
+
+    return $result;
+}
+
+
+/* Резерв для будущей статистики тегов */
+function saveTagStatistics(array $tags, bool $empty): void
+{
+    /*
+     * Позже:
+     * 1. Увеличить общее количество запросов.
+     * 2. Увеличить статистику отдельных тегов.
+     * 3. Увеличить статистику сочетания тегов.
+     * 4. Отдельно учитывать запросы без результатов.
+     * 5. Учитывать уникальность посетителей за сутки.
+     */
+}
+
+
+/* Обработка поискового POST-запроса */
+function handleSearch(): never
+{
+    $type = strtolower(trim(explode(
+        ';',
+        $_SERVER['CONTENT_TYPE'] ?? ''
+    )[0]));
+
+    if ($type !== 'application/json') {
+        searchResponse(['error' => 'content_type'], 415);
+    }
+
+    if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) {
+        searchResponse(['error' => 'size'], 413);
+    }
+
+    $raw = file_get_contents(
+        'php://input',
+        false,
+        null,
+        0,
+        8193
+    );
+
+    if ($raw === false || strlen($raw) > 8192) {
+        searchResponse(['error' => 'size'], 413);
+    }
+
+    try {
+
+        $data = json_decode(
+            $raw,
+            true,
+            8,
+            JSON_THROW_ON_ERROR
+        );
+
+    } catch (JsonException $e) {
+
+        searchResponse(['error' => 'json'], 400);
+    }
+
+    if (!is_array($data)) {
+        searchResponse(['error' => 'request'], 400);
+    }
+
+    $tags = normalizeTags($data['tags'] ?? null);
+
+    $cursor = searchCursor($data['cursor'] ?? null);
+
+    $redis = redisConnection();
+
+    searchRateLimit($redis);
+
+    $result = findResources(
+        $tags,
+        $cursor,
+        $redis
+    );
+
+    // Первичный запрос учитывается один раз.
+    // Нажатие «Показать ещё» не увеличивает статистику.
+    if ($cursor === null) {
+
+        saveTagStatistics(
+            $tags,
+            empty($result['items'])
+        );
+    }
+
+    // Не отправляем клиенту служебные данные.
+    foreach ($result['items'] as &$item) {
+        unset($item['expires']);
+    }
+
+    unset($item);
+
+    searchResponse($result);
+}
+```
+
+### Что важно в этой реализации
+
+Для одной страницы поисковой выдачи выполняется:
+
+- один SQL-запрос для определения подходящих ресурсов;
+- один SQL-запрос для получения их тегов.
+
+Если результатов нет — только первый запрос.
+
+Если выдача найдена в Redis, оба запроса к MySQL пропускаются. Это относится именно к получению выдачи; когда подключим статистику, её запись будет отдельной операцией.
+
+При массовом удалении или блокировке ресурса впоследствии потребуется инвалидация кеша, иначе изменения могут стать видны с задержкой до 30 секунд.
+
+Если Redis отключён, ограничение частоты запросов из приведённой функции также отключено. Для публичного запуска в таком режиме понадобится отдельное ограничение запросов `/search` на уровне хостинга или обратного прокси.
+
+---
+
+# 11. Файл `public_html/.htaccess`
+
+Убираем старые правила маршрутизации всех страниц через PHP.
+
+```apache
+Options -Indexes -MultiViews
+
+DirectoryIndex i.html
+
+RewriteEngine On
+
+# Главная без i.html
+RewriteCond %{THE_REQUEST} "\s/+i(?:\.html)?(?:[?\s])" [NC]
+RewriteRule ^i(?:\.html)?$ / [R=301,L]
+
+# Остальные страницы без расширения
+RewriteCond %{THE_REQUEST} "\s/+(a|p|stat|info|demand)\.html(?:[?\s])" [NC]
+RewriteRule ^(a|p|stat|info|demand)\.html$ /$1 [R=301,L]
+
+# Закрываем служебные файлы
+RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+# Публичный поисковый API
+RewriteRule ^search$ search.php [END]
+
+# Статические страницы без расширений
+RewriteRule ^(a|p|stat|info|demand)$ $1.html [END]
+
+<FilesMatch "\.(env|ini|sql|log|bak|old|config)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+
+    Header always set X-Content-Type-Options "nosniff"
+
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+
+    <FilesMatch "\.html$">
+        Header set Cache-Control "public, max-age=300"
+    </FilesMatch>
+
+</IfModule>
+
+<IfModule mod_deflate.c>
+
+    AddOutputFilterByType DEFLATE text/html application/json
+
+</IfModule>
+```
+
+Получаем следующие адреса:
+
+| Физический файл | Адрес |
+|---|---|
+| `i.html` | `site.com/` |
+| `a.html` | `site.com/a` |
+| `p.html` | `site.com/p` |
+| `stat.html` | `site.com/stat` |
+| `info.html` | `site.com/info` |
+| `demand.html` | `site.com/demand` |
+| `search.php` | `site.com/search` |
+
+В коде главной ссылки сейчас прописаны с расширениями `.html`, как в вашем последнем задании. После настройки `.htaccess` их лучше сразу заменить на короткие адреса, чтобы избежать дополнительных перенаправлений:
+
+```html
+<nav>
+    <a href="/p">Разместить ресурс</a>
+    <a href="/a">Зарабатывать</a>
+</nav>
+```
+
+```html
+<footer>
+    <a href="/stat">Статистика</a>
+    <a href="/info">Информация</a>
+</footer>
+```
+
+**Важно для Beget:** если после добавления `.htaccess` появляется ошибка 500, проверьте журнал ошибок хостинга. Некоторые директивы `Options` и настройки сжатия могут зависеть от конфигурации сервера. Старую директиву обработки `.html` через PHP обязательно удалить.
+
+---
+
+# 12. Тестовые теги для существующих ресурсов
+
+Если вы уже импортировали демонстрационные ресурсы из предыдущей версии проекта, можно добавить им теги следующим SQL-кодом.
+
+```sql
+INSERT IGNORE INTO tags (name) VALUES
+
+('хостинг'),
+('бесплатный'),
+('wordpress'),
+('php'),
+('mysql'),
+('ssd'),
+('html'),
+('css'),
+('сайт'),
+('сервер'),
+('домен'),
+('конструктор'),
+('vpn'),
+('android'),
+('windows'),
+('linux'),
+('хранилище'),
+('облако'),
+('файлы'),
+('фото'),
+('документы');
+```
+
+### OpenHost
+
+```sql
+INSERT IGNORE INTO resource_tags (
+    resource_id,
+    tag_id
+)
+
+SELECT r.id,t.id
+
+FROM resources r
+
+CROSS JOIN tags t
+
+WHERE r.title='OpenHost'
+
+AND t.name IN (
+
+    'хостинг',
+    'бесплатный',
+    'wordpress',
+    'php',
+    'mysql',
+    'ssd',
+    'html',
+    'css',
+    'сайт',
+    'сервер',
+    'домен',
+    'конструктор'
+
+);
+```
+
+### NordHost
+
+```sql
+INSERT IGNORE INTO resource_tags (
+    resource_id,
+    tag_id
+)
+
+SELECT r.id,t.id
+
+FROM resources r
+
+CROSS JOIN tags t
+
+WHERE r.title='NordHost'
+
+AND t.name IN (
+
+    'хостинг',
+    'wordpress',
+    'php',
+    'mysql',
+    'ssd',
+    'сервер'
+
+);
+```
+
+### QuietVPN
+
+```sql
+INSERT IGNORE INTO resource_tags (
+    resource_id,
+    tag_id
+)
+
+SELECT r.id,t.id
+
+FROM resources r
+
+CROSS JOIN tags t
+
+WHERE r.title='QuietVPN'
+
+AND t.name IN (
+
+    'vpn',
+    'android',
+    'windows',
+    'linux'
+
+);
+```
+
+### PocketCloud
+
+```sql
+INSERT IGNORE INTO resource_tags (
+    resource_id,
+    tag_id
+)
+
+SELECT r.id,t.id
+
+FROM resources r
+
+CROSS JOIN tags t
+
+WHERE r.title='PocketCloud'
+
+AND t.name IN (
+
+    'бесплатный',
+    'хранилище',
+    'облако',
+    'файлы',
+    'фото',
+    'документы'
+
+);
+```
+
+Теперь при запросе:
+
+```text
+хостинг бесплатный wordpress
+```
+
+получаем:
+
+```text
+1. OpenHost        3 совпадения
+2. NordHost        2 совпадения
+3. PocketCloud     1 совпадение
+```
+
+PocketCloud появляется потому, что у него совпал тег `бесплатный`. Это полностью соответствует новому правилу — достаточно хотя бы одного совпадения.
+
+При этом число совпадений пользователю выводить не нужно.
+
+В дальнейшем при разработке `p.html` необходимо будет записывать теги каждого нового ресурса в `tags` и `resource_tags`, а не только в старое поле `keywords`.
+
+---
+
+# 13. Будущая статистика тегов
+
+Вы предложили правильное направление: необходимо учитывать не только частоту отдельных тегов, но и их совместное использование.
+
+Я бы разделил эту задачу на три независимых вида статистики.
+
+## 13.1. Статистика отдельных тегов
+
+Пользователи вводят:
+
+```text
+бесплатный хостинг
+бесплатный vpn
+бесплатный хостинг wordpress
+хостинг php
+```
+
+В результате:
+
+| Тег | Количество запросов |
+|---|---:|
+| бесплатный | 3 |
+| хостинг | 3 |
+| vpn | 1 |
+| wordpress | 1 |
+| php | 1 |
+
+## 13.2. Статистика полных сочетаний
+
+```text
+бесплатный хостинг
+хостинг бесплатный
+хостинг бесплатный
+```
+
+Все три запроса должны считаться одинаковыми.
+
+Для этого сервер перед поиском сортирует теги:
+
+```php
+sort($tags, SORT_STRING);
+```
+
+Затем можно создать уникальный идентификатор сочетания:
+
+```php
+$hash = hash_hmac(
+    'sha256',
+    json_encode($tags, JSON_UNESCAPED_UNICODE),
+    APP_KEY
+);
+```
+
+Результат:
+
+| Сочетание | Количество |
+|---|---:|
+| бесплатный + хостинг | 3 |
+| бесплатный + vpn | 1 |
+| бесплатный + хостинг + wordpress | 1 |
+
+## 13.3. Статистика совместной встречаемости
+
+Например, один запрос:
+
+```text
+бесплатный хостинг wordpress
+```
+
+содержит следующие пары:
+
+```text
+бесплатный + хостинг
+бесплатный + wordpress
+хостинг + wordpress
+```
+
+Такая статистика позволит в будущем создавать:
+
+- популярные сочетания;
+- подсказки следующих тегов;
+- рекомендации рекламодателям;
+- востребованные характеристики;
+- определение незаполненных ниш.
+
+Но я бы пока не записывал каждую возможную комбинацию. У запроса из 20 тегов существует 190 разных пар, поэтому запись всех пар при каждом поиске может создать существенную нагрузку.
+
+На первом этапе достаточно отдельных тегов и полного сочетания.
+
+### Предлагаемые будущие таблицы
+
+```text
+tags
+│
+├── tag_stats_daily
+│       ├── tag_id
+│       ├── date
+│       ├── requests
+│       └── unique_visitors
+│
+├── tag_combinations
+│       ├── id
+│       ├── combination_hash
+│       └── tag_ids
+│
+└── combination_stats_daily
+        ├── combination_id
+        ├── date
+        ├── requests
+        ├── unique_visitors
+        └── unanswered
+```
+
+Сейчас в `function_index.php` под это оставлена отдельная функция:
+
+```php
+function saveTagStatistics(array $tags, bool $empty): void
+{
+    // Будущая статистика.
+}
+```
+
+При её дальнейшей реализации изменять `i.html` не потребуется.
+
+---
+
+# 14. Важная особенность нового поиска и статистики спроса
+
+При поиске хотя бы по одному тегу выдача очень редко будет полностью пустой.
+
+Например:
+
+```text
+бесплатный хостинг wordpress безлимитный
+```
+
+Если в базе существует хотя бы один ресурс с тегом `бесплатный`, пользователь уже получит результат.
+
+Хотя конкретного предложения со всеми четырьмя тегами может не существовать.
+
+Поэтому для будущего раздела «Спрос и предложение» я рекомендую отдельно учитывать:
+
+| Состояние | Значение |
+|---|---|
+| Полное совпадение | Совпали все теги запроса |
+| Частичное совпадение | Совпала часть тегов |
+| Без ответа | Не совпал ни один тег |
+
+Самому пользователю эти категории не показываем.
+
+Но для рекламодателя это ценная информация.
+
+Например:
+
+```text
+Запрос                         Спрос    Предложений
+
+бесплатный хостинг wordpress    1 284          0
+
+vpn бесплатный android            984          2
+
+хранилище бесплатный 100гб        751          0
+```
+
+Даже если существуют тысячи ресурсов с тегом `бесплатный`, отсутствие ресурса с полным сочетанием тегов будет показывать неудовлетворённую потребность.
+
+---
+
+# 15. Виджет для вебмастера без нагрузки на его сайт
+
+Здесь я предлагаю более эффективную архитектуру, чем обычный удалённый iframe.
+
+Обычный вариант:
+
+```html
+<iframe src="https://site.com/widget"></iframe>
+```
+
+заставляет браузер каждого посетителя загружать отдельную страницу с вашего сервера.
+
+Если вебмастер имеет 100 000 посетителей в сутки, потенциально ваш сервер получит до 100 000 дополнительных загрузок виджета, даже если никто не воспользовался поиском.
+
+Для вашего проекта это необязательно.
+
+## Использование `iframe srcdoc`
+
+Вместо удалённой страницы можно передавать минимальную форму непосредственно внутри iframe.
+
+```html
+<iframe
+    title="Поиск ресурсов"
+    width="100%"
+    height="100"
+    loading="lazy"
+    sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox"
+    style="border:0;display:block"
+    srcdoc='
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:12px;font:16px system-ui}
+form{display:flex;gap:8px}
+input,button{
+    border:1px solid #cbd1c5;
+    border-radius:12px;
+    background:#faf8f2;
+    color:#30362f;
+    height:54px;
+    font:inherit
+}
+input{flex:1;min-width:0;padding:0 14px}
+button{width:54px;color:#246747;cursor:pointer;font-size:23px}
+@media(prefers-color-scheme:dark){
+    input,button{
+        background:#151a17;
+        color:#e0e5dc;
+        border-color:#354039
+    }
+    button{color:#8bc9a8}
+}
+</style>
+</head>
+<body>
+<form action="https://site.com/" method="get" target="_blank">
+    <input type="hidden" name="r" value="PARTNER_ID">
+    <input name="q" placeholder="Что вы ищете?" required maxlength="300">
+    <button aria-label="Найти">→</button>
+</form>
+</body>
+</html>'>
+</iframe>
+```
+
+### Преимущества
+
+- Нет загрузки внешнего JavaScript.
+- Нет загрузки внешнего CSS.
+- Нет подключения PHP.
+- Нет подключения MySQL.
+- Нет запросов к вашему серверу до использования виджета.
+- Нет зависимости от доступности вашего сервера при открытии страницы вебмастера.
+- Минимальный объём дополнительного HTML.
+- Стили виджета изолированы от сайта вебмастера.
+- Поиск открывается в отдельной вкладке.
+
+Даже если ваш сервер полностью отключится, форма продолжит отображаться. При попытке поиска будет недоступна только открываемая страница поисковика. Работа сайта вебмастера от этого не зависит.
+
+Схема:
+
+```text
+Посетитель открывает сайт вебмастера
+                 │
+                 ▼
+     Отображается локальный iframe
+                 │
+                 │ Нет запросов к поисковику
+                 │
+         Пользователь ищет?
+              │       │
+             Нет     Да
+              │       │
+           Готово     ▼
+                 Новая вкладка
+                 вашего сайта
+```
+
+Это особенно полезно для массовой партнёрской программы.
+
+### Что потребуется позднее
+
+Когда будем делать страницу заработка и настоящий виджет, в `i.html` нужно будет добавить обработку входящего параметра `q`: преобразование его в теги и запуск обычного POST-поиска. Партнёрский параметр `r` нужно отдельно проверять на сервере.
+
+В приведённой выше главной странице автоматический запуск поиска из виджета и партнёрская атрибуция пока не подключены, поскольку сейчас разрабатывается только основной поисковый интерфейс.
+
+---
+
+# 16. Оптимизация нагрузки на хостинг
+
+Сравним предыдущую и новую архитектуры.
+
+| Операция при открытии главной | Ранее | Теперь |
+|---|---:|---:|
+| Запуск PHP | Да | Нет |
+| Создание PHP-сессии | Да | Нет |
+| Загрузка конфигураций | Да | Нет |
+| Подключение файлов других страниц | Да | Нет |
+| Запросы MySQL | Возможны | Нет |
+| Подключение Redis | Возможно | Нет |
+| Внешние CSS | Нет | Нет |
+| Внешние JS | Нет | Нет |
+| Загрузка шрифтов | Нет | Нет |
+| Загрузка изображений | Нет | Нет |
+| Основной HTML-документ | 1 | 1 |
+| Возможность кеширования всей страницы | Ограничена | Да |
+
+Дополнительная экономия достигается за счёт:
+
+- системного шрифта;
+- встроенных SVG;
+- отсутствия фоновых запросов;
+- отсутствия автоматического поиска при каждом вводе символа;
+- отсутствия AJAX-запросов при создании тегов;
+- загрузки поисковой выдачи частями;
+- сжатия HTML и JSON при поддержке сервером;
+- кеширования одинаковых запросов;
+- отсутствия тяжёлых JavaScript-библиотек.
+
+Я намеренно не стал превращать весь CSS и JavaScript в одну физическую строку. При включённом HTTP-сжатии разница от удаления последних пробелов обычно невелика, а редактировать и передавать код нейросети значительно удобнее в читаемом виде.
+
+---
+
+# 17. Что готово на данном этапе
+
+| Функциональность | Состояние |
+|---|---|
+| Независимая статическая главная `i.html` | ✅ |
+| Отсутствие PHP при открытии | ✅ |
+| Все стили внутри страницы | ✅ |
+| Все клиентские функции внутри страницы | ✅ |
+| Отдельная закрытая серверная логика | ✅ |
+| Сохранение исходного дизайна | ✅ |
+| Автоопределение темы устройства | ✅ |
+| Сохранение темы в cookie | ✅ |
+| Цветные пузырьки тегов | ✅ |
+| Удаление отдельных тегов | ✅ |
+| Автоматическое увеличение высоты поля | ✅ |
+| Вставка нескольких ключевых слов | ✅ |
+| Исключение повторяющихся тегов | ✅ |
+| Отправка через POST | ✅ |
+| Поиск исключительно по тегам | ✅ |
+| Сортировка по количеству совпадений | ✅ |
+| Выдача при одном совпадении | ✅ |
+| Кликабельные заголовок, описание и URL | ✅ |
+| Первые 10 тегов | ✅ |
+| Кнопка «Ещё» | ✅ |
+| Выделение совпавших тегов | ✅ |
+| Постраничная загрузка результатов | ✅ |
+| MySQL | ✅ |
+| Redis с резервным MySQL | ✅ |
+| Отмена устаревших запросов | ✅ |
+| Обработка недоступности сервера | ✅ |
+| Место для записи статистики | ✅ |
+| Запись статистики | Отложена |
+| Остальные страницы | Отложены |
+| Интеграция партнёрского виджета | Отложена |
+
+Код подготовлен под существующую схему `resources` и конфигурационные функции из предыдущей версии. На реальном сервере Beget он ещё не запускался, поэтому перед эксплуатацией необходимо проверить версии PHP, MySQL, доступность `mbstring`, поддержку `.htaccess` и выполнение SQL-запросов.
+
+**Главное преимущество новой структуры:** для любого последующего изменения внешнего вида главной страницы вам достаточно будет передать нейросети один файл `i.html`. Для изменения алгоритма поиска — только `function_index.php`. Остальные разделы сайта при этом не потребуется переписывать.
