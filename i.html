@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Поиск ресурсов по ключевым словам.">
+<link rel="icon" href="data:,">
+<title>Найдётся то, что вам нужно!</title>
+
+<script>
+/* Определение и сохранение темы до первого отображения */
+function setTheme(theme){
+    document.documentElement.dataset.theme=theme;
+    document.cookie=`theme=${theme};Path=/;Max-Age=31536000;SameSite=Lax`+
+        (location.protocol==='https:'?';Secure':'');
+}
+
+const savedTheme=document.cookie.match(
+    /(?:^|;\s*)theme=(dark|light)(?:;|$)/
+)?.[1];
+
+if(savedTheme){
+    document.documentElement.dataset.theme=savedTheme;
+}else{
+    setTheme(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+}
+</script>
+
+<style>
+:root{
+    color-scheme:light;
+    --bg:#f6f3eb;
+    --box:#faf8f2;
+    --text:#30362f;
+    --muted:#69736a;
+    --line:#cbd1c5;
+    --accent:#246747;
+    --tag:#e4ede1;
+    --hover:#d8e7d7
+}
+[data-theme=dark]{
+    color-scheme:dark;
+    --bg:#101311;
+    --box:#151a17;
+    --text:#e0e5dc;
+    --muted:#98a69a;
+    --line:#354039;
+    --accent:#8bc9a8;
+    --tag:#203328;
+    --hover:#294335
+}
+*{box-sizing:border-box}
+body{
+    margin:0;
+    min-height:100vh;
+    min-height:100svh;
+    display:grid;
+    grid-template-rows:auto 1fr auto;
+    background:var(--bg);
+    color:var(--text);
+    font:15px/1.5 system-ui,sans-serif
+}
+button,input{
+    padding:0;
+    border:0;
+    background:none;
+    font:inherit;
+    color:inherit
+}
+button,a{
+    cursor:pointer;
+    color:var(--accent);
+    text-decoration:none;
+    -webkit-tap-highlight-color:transparent
+}
+a:hover{text-decoration:underline}
+button:focus-visible,a:focus-visible{
+    outline:2px solid var(--accent);
+    outline-offset:4px
+}
+svg{
+    width:20px;
+    height:20px;
+    fill:none;
+    stroke:currentColor;
+    stroke-width:1.7;
+    stroke-linecap:round;
+    stroke-linejoin:round
+}
+[hidden],[data-theme=dark] .night,
+[data-theme=light] .day{display:none!important}
+header{
+    display:flex;
+    justify-content:flex-end;
+    padding:22px 30px
+}
+#theme{
+    display:flex;
+    align-items:center;
+    gap:7px;
+    font-size:14px
+}
+#theme svg{width:18px;height:18px}
+main{
+    width:min(640px,calc(100% - 36px));
+    min-width:0;
+    margin:0 auto;
+    align-self:center;
+    padding:20px 0 7vh
+}
+h1{
+    margin:0 0 34px;
+    text-align:center;
+    font-size:clamp(20px,4vw,26px);
+    font-weight:500;
+    letter-spacing:-.65px
+}
+form{display:flex;align-items:flex-start;gap:9px}
+#field,.go{
+    background:var(--box);
+    border:1px solid var(--line);
+    border-radius:14px
+}
+#field{
+    flex:1;
+    min-width:0;
+    min-height:60px;
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:6px;
+    padding:10px 14px;
+    cursor:text
+}
+#field:focus-within,.go:hover{border-color:var(--accent)}
+#query{
+    flex:1 1 90px;
+    min-width:50px;
+    max-width:100%;
+    height:32px;
+    outline:0;
+    font-size:17px
+}
+#query::placeholder{color:var(--muted)}
+.go{
+    flex:0 0 60px;
+    height:60px;
+    display:grid;
+    place-items:center
+}
+.go:hover,.chip:hover{background:var(--hover)}
+.go svg{width:25px;height:25px}
+.chip,.tag{
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    max-width:100%;
+    border-radius:8px;
+    padding:5px 10px;
+    color:var(--accent);
+    background:var(--tag);
+    font-size:14px;
+    overflow-wrap:anywhere
+}
+.chip span{min-width:0}
+.chip svg{width:14px;height:14px;flex:none}
+nav,footer{
+    display:flex;
+    justify-content:center;
+    flex-wrap:wrap;
+    gap:12px 30px;
+    font-size:14px
+}
+nav{margin-top:27px}
+footer{padding:24px 16px;font-size:13px}
+footer a,#status{color:var(--muted)}
+footer a:hover{color:var(--accent)}
+#status{
+    margin:18px 0 0;
+    font-size:14px;
+    text-align:center
+}
+#status:empty{display:none}
+.searching main{
+    align-self:start;
+    padding:0 0 28px
+}
+.searching h1{display:none}
+.searching nav{margin:16px 0 10px;font-size:13px}
+article{
+    padding:20px 0;
+    border-bottom:1px solid var(--line);
+    overflow-wrap:anywhere
+}
+article>a{display:block;color:var(--text)}
+article>a:hover{text-decoration:none}
+article>a:hover strong{text-decoration:underline}
+article strong{
+    display:block;
+    color:var(--accent);
+    font-size:18px;
+    font-weight:550
+}
+article p{margin:4px 0}
+article small{color:var(--muted);font-size:13px}
+.tags{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:6px;
+    margin-top:11px
+}
+.tag{
+    padding:3px 8px;
+    font-size:12px;
+    color:var(--muted);
+    background:var(--box);
+    border:1px solid var(--line)
+}
+.tag.match{
+    background:var(--tag);
+    color:var(--accent);
+    border-color:transparent
+}
+.tags button{font-size:13px;padding:4px}
+#more{display:block;margin:24px auto 0}
+button:disabled{cursor:default;opacity:.6}
+@media(max-width:520px){
+    header{padding:17px 20px}
+    h1{margin-bottom:27px}
+    #field{min-height:54px;padding:8px 11px}
+    #query{font-size:16px}
+    .go{height:54px;flex-basis:54px}
+    nav,footer{gap:12px 20px}
+    nav,.chip{font-size:13px}
+}
+@media(max-height:450px){
+    main{padding:12px 0}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <button id="theme" type="button">
+
+        <svg class="night" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.8 13A9 9 0 0 1 11 3.2
+                     9 9 0 1 0 20.8 13Z"/>
+        </svg>
+
+        <svg class="day" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2
+                     M5 5l1.4 1.4M17.6 17.6L19 19
+                     M19 5l-1.4 1.4M6.4 17.6L5 19"/>
+        </svg>
+
+        <span class="night">Ночь</span>
+        <span class="day">День</span>
+
+    </button>
+</header>
+
+<main>
+
+    <h1>Найдётся то, что вам нужно!</h1>
+
+    <form id="search" role="search" method="post" action="/search">
+
+        <div id="field">
+
+            <input
+                id="query"
+                type="text"
+                placeholder="Что вы ищете?"
+                aria-label="Ключевые слова"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="search"
+                maxlength="1000"
+            >
+
+        </div>
+
+        <button class="go" type="submit" aria-label="Найти">
+
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7"/>
+            </svg>
+
+        </button>
+
+    </form>
+
+    <nav>
+        <a href="/p.html">Разместить ресурс</a>
+        <a href="/a.html">Зарабатывать</a>
+    </nav>
+
+    <div id="status" role="status"></div>
+
+    <section id="results" aria-label="Результаты поиска"></section>
+
+    <button id="more" type="button" hidden>
+        Показать ещё
+    </button>
+
+</main>
+
+<footer>
+    <a href="/stat.html">Статистика</a>
+    <a href="/info.html">Информация</a>
+</footer>
+
+<script>
+'use strict';
+
+/* Получение элемента */
+const $=id=>document.getElementById(id);
+
+const field=$('field'),
+      input=$('query'),
+      results=$('results'),
+      statusBox=$('status'),
+      more=$('more'),
+      tags=new Set();
+
+const MAX_TAGS=20,MAX_LENGTH=40;
+
+let controller=null,cursor=null,version=0;
+
+/* Переключение темы */
+$('theme').onclick=()=>setTheme(
+    document.documentElement.dataset.theme==='dark'?'light':'dark'
+);
+
+/* Создание элемента без вставки пользовательского HTML */
+function node(name,text='',className=''){
+    const el=document.createElement(name);
+    if(text)el.textContent=text;
+    if(className)el.className=className;
+    return el;
+}
+
+/* Нормализация тега */
+function normalize(text){
+    return text.toLowerCase().replace(/ё/g,'е').trim();
+}
+
+/* Отмена предыдущего запроса при изменении тегов */
+function invalidate(){
+    version++;
+    controller?.abort();
+    controller=null;
+    cursor=null;
+    more.hidden=true;
+    more.disabled=false;
+    results.replaceChildren();
+    statusBox.textContent='';
+    if(!tags.size&&!input.value.trim()){
+        document.body.classList.remove('searching');
+    }
+}
+
+/* Обновление подсказки */
+function placeholder(){
+    input.placeholder=tags.size?'':'Что вы ищете?';
+}
+
+/* Удаление тега */
+function removeTag(tag,chip){
+    tags.delete(tag);
+    chip.remove();
+    invalidate();
+    placeholder();
+    input.focus();
+}
+
+/* Добавление цветного тега */
+function addTag(value){
+    const tag=normalize(value);
+
+    if(!tag||tags.has(tag))return true;
+
+    if(tags.size>=MAX_TAGS){
+        statusBox.textContent=`Не более ${MAX_TAGS} тегов.`;
+        return false;
+    }
+
+    if([...tag].length>MAX_LENGTH){
+        statusBox.textContent=`Тег — до ${MAX_LENGTH} символов.`;
+        return false;
+    }
+
+    if(!/^[\p{L}\p{N}][\p{L}\p{N}.+#_-]*$/u.test(tag)){
+        statusBox.textContent='Проверьте написание тега.';
+        return false;
+    }
+
+    tags.add(tag);
+
+    const chip=node('button','','chip');
+
+    chip.type='button';
+    chip.setAttribute('aria-label','Удалить тег '+tag);
+
+    chip.append(node('span',tag));
+
+    const cross=document.createElementNS(
+        'http://www.w3.org/2000/svg','svg'
+    );
+
+    cross.setAttribute('viewBox','0 0 16 16');
+    cross.setAttribute('aria-hidden','true');
+
+    const path=document.createElementNS(
+        'http://www.w3.org/2000/svg','path'
+    );
+
+    path.setAttribute('d','M4 4l8 8M12 4l-8 8');
+
+    cross.append(path);
+    chip.append(cross);
+
+    chip.onclick=()=>removeTag(tag,chip);
+
+    field.insertBefore(chip,input);
+    placeholder();
+
+    return true;
+}
+
+/* Разбор слов, включая вставленный текст и мобильную клавиатуру */
+function tokenize(all=false){
+    const parts=input.value.split(/[\s,;]+/u);
+    const tail=all?'':parts.pop();
+
+    for(let i=0;i<parts.length;i++){
+        if(!addTag(parts[i])){
+            input.value=[...parts.slice(i),tail].join(' ').trim();
+            return false;
+        }
+    }
+
+    input.value=tail;
+    return true;
+}
+
+/* Очистка поисковой строки */
+function reset(){
+    tags.clear();
+    field.querySelectorAll('.chip').forEach(el=>el.remove());
+    input.value='';
+    invalidate();
+    placeholder();
+    input.focus();
+}
+
+/* Фокус при нажатии на свободную область поля */
+field.onclick=e=>{
+    if(e.target===field)input.focus();
+};
+
+/* Ввод слов */
+input.oninput=e=>{
+    if(e.isComposing)return;
+    invalidate();
+    tokenize();
+};
+
+/* Завершение составного ввода */
+input.addEventListener('compositionend',()=>{
+    invalidate();
+    tokenize();
+});
+
+/* Управление клавиатурой */
+input.onkeydown=e=>{
+
+    if(e.isComposing)return;
+
+    if(e.key==='Backspace'&&!input.value&&tags.size){
+
+        e.preventDefault();
+
+        const last=field.querySelector('.chip:last-of-type');
+
+        if(last)last.click();
+    }
+
+    if(e.key==='Escape'){
+        e.preventDefault();
+        reset();
+    }
+};
+
+/* Проверка адреса перед выводом */
+function safeURL(value){
+    try{
+        const url=new URL(value);
+
+        return ['http:','https:'].includes(url.protocol)
+            &&!url.username&&!url.password
+            ?url.href:null;
+
+    }catch{
+        return null;
+    }
+}
+
+/* Формирование списка тегов ресурса */
+function renderTags(list){
+    const box=node('div','','tags');
+
+    const sorted=[...new Set(list)]
+        .sort((a,b)=>Number(tags.has(b))-Number(tags.has(a)));
+
+    const extra=[];
+
+    sorted.forEach((tag,index)=>{
+
+        const item=node(
+            'span',tag,tags.has(tag)?'tag match':'tag'
+        );
+
+        if(index>=10){
+            item.hidden=true;
+            extra.push(item);
+        }
+
+        box.append(item);
+    });
+
+    if(extra.length){
+
+        const button=node('button','Ещё');
+
+        button.type='button';
+        button.setAttribute('aria-expanded','false');
+
+        button.onclick=()=>{
+
+            const open=button.getAttribute('aria-expanded')==='true';
+
+            extra.forEach(item=>item.hidden=open);
+
+            button.textContent=open?'Ещё':'Скрыть';
+
+            button.setAttribute('aria-expanded',String(!open));
+        };
+
+        box.append(button);
+    }
+
+    return box;
+}
+
+/* Формирование результата */
+function renderResource(item){
+    const url=safeURL(item.url);
+
+    if(!url||!Array.isArray(item.tags))return null;
+
+    const article=node('article');
+    const link=node('a');
+
+    link.href=url;
+    link.target='_blank';
+    link.rel='noopener noreferrer sponsored';
+
+    link.append(
+        node('strong',item.title),
+        node('p',item.description),
+        node('small',url)
+    );
+
+    article.append(link,renderTags(item.tags));
+
+    return article;
+}
+
+/* Отправка поискового запроса */
+async function search(append=false){
+
+    if(!append&&!tokenize(true))return;
+
+    if(!tags.size){
+        input.focus();
+        return;
+    }
+
+    if(append&&!cursor)return;
+
+    controller?.abort();
+
+    const request=new AbortController();
+    const current=++version;
+
+    controller=request;
+
+    if(!append){
+        results.replaceChildren();
+        cursor=null;
+        input.blur();
+        window.scrollTo(0,0);
+    }
+
+    document.body.classList.add('searching');
+
+    more.disabled=true;
+    more.hidden=true;
+    statusBox.textContent='Поиск…';
+
+    const timeout=setTimeout(()=>request.abort(),10000);
+
+    try{
+
+        const response=await fetch('/search',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({
+                tags:[...tags],
+                cursor:append?cursor:null
+            }),
+            signal:request.signal,
+            credentials:'same-origin'
+        });
+
+        if(!response.ok){
+            throw new Error(
+                response.status===429
+                    ?'Повторите запрос немного позже.'
+                    :'Поиск временно недоступен.'
+            );
+        }
+
+        const data=await response.json();
+
+        if(current!==version)return;
+
+        if(!Array.isArray(data.items)){
+            throw new Error('Некорректный ответ сервера.');
+        }
+
+        const fragment=document.createDocumentFragment();
+
+        for(const item of data.items){
+            const article=renderResource(item);
+            if(article)fragment.append(article);
+        }
+
+        results.append(fragment);
+
+        cursor=data.next||null;
+
+        statusBox.textContent=results.childElementCount
+            ?'':'Ничего не найдено.';
+
+        more.hidden=!cursor;
+
+    }catch(error){
+
+        if(current!==version)return;
+
+        statusBox.textContent=error.name==='AbortError'
+            ?'Сервер не отвечает. Повторите поиск.'
+            :error instanceof TypeError
+                ?'Не удалось подключиться к серверу.'
+                :error.message;
+
+        more.hidden=!cursor;
+
+    }finally{
+
+        clearTimeout(timeout);
+
+        if(current===version){
+            controller=null;
+            more.disabled=false;
+        }
+    }
+}
+
+/* Поиск по Enter или стрелке */
+$('search').onsubmit=e=>{
+    e.preventDefault();
+    search();
+};
+
+/* Следующая страница результатов */
+more.onclick=()=>search(true);
+</script>
+
+</body>
+</html>
